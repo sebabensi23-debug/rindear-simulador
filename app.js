@@ -15,10 +15,12 @@ const state = {
   catalogMap: new Map(),
 
   // Presupuesto objetivo superior y moneda
-  montoInput: 1_000_000,
+  montoInput: 5_000_000,
   monedaInput: 'ARS', // 'ARS' | 'USD'
   dcaAbierto: false,
   aporteMensualInput: 0,
+  gastoMensualObjetivoInput: 300_000,
+  modoRetiro: 'nominal', // 'nominal' | 'sostenible'
   vistaResultados: 'ARS', // 'ARS' | 'USD_MEP' | 'REAL_ARS'
 
   // Modo: 'single' (1 instrumento) | 'custom' (distribuir distintos montos en varios activos)
@@ -29,9 +31,9 @@ const state = {
   // Cartera personalizada con distintos montos por inversión
   activeTemplateId: 'equilibrado',
   customAllocations: [
-    { instrumentId: 'LECAP_S31E7', montoInput: 500_000 },
-    { instrumentId: 'CEDEAR_SPY', montoInput: 300_000 },
-    { instrumentId: 'ON_CORP', montoInput: 200_000 }
+    { instrumentId: 'LECAP_S31E7', montoInput: 2_250_000 },
+    { instrumentId: 'CEDEAR_SPY', montoInput: 1_750_000 },
+    { instrumentId: 'ON_CORP', montoInput: 1_000_000 }
   ],
   pickerOpen: false,
   pickerRiskFilter: 'all',
@@ -61,6 +63,7 @@ const state = {
 
 let chartInstance = null;
 let lastMinUnitaryARS = 0;
+let lastCapitalNecesarioInput = null;
 
 // Utilidades de formato numérico argentino
 function fmtMoney(val, vista = 'ARS', compact = false) {
@@ -118,7 +121,7 @@ function getSliderStep() {
   if (state.monedaInput === 'USD') {
     return state.montoInput <= 1000 ? 10 : 50;
   }
-  return state.montoInput <= 500_000 ? 5_000 : 10_000;
+  return state.montoInput <= 1_000_000 ? 10_000 : 50_000;
 }
 
 function getInstColor(inst, idx = 0) {
@@ -157,18 +160,19 @@ function applyTheme() {
 function renderQuickChips() {
   const amountContainer = document.getElementById('quick-amount-chips');
   const dcaContainer = document.getElementById('quick-dca-chips');
+  const expenseContainer = document.getElementById('quick-expense-chips');
 
   const mainPresets =
     state.monedaInput === 'ARS'
       ? [
-          { label: '$500k', val: 500_000 },
           { label: '$1M', val: 1_000_000 },
-          { label: '$5M', val: 5_000_000 }
+          { label: '$5M', val: 5_000_000 },
+          { label: '$15M', val: 15_000_000 }
         ]
       : [
-          { label: 'US$ 500', val: 500 },
-          { label: 'US$ 1.500', val: 1_500 },
-          { label: 'US$ 5.000', val: 5_000 }
+          { label: 'US$ 1.000', val: 1_000 },
+          { label: 'US$ 5.000', val: 5_000 },
+          { label: 'US$ 15.000', val: 15_000 }
         ];
 
   const dcaPresets =
@@ -182,6 +186,19 @@ function renderQuickChips() {
           { label: '+US$ 300', val: 300 }
         ];
 
+  const expensePresets =
+    state.monedaInput === 'ARS'
+      ? [
+          { label: '$300k', val: 300_000 },
+          { label: '$600k', val: 600_000 },
+          { label: '$1,2M', val: 1_200_000 }
+        ]
+      : [
+          { label: 'US$ 300', val: 300 },
+          { label: 'US$ 700', val: 700 },
+          { label: 'US$ 1.500', val: 1_500 }
+        ];
+
   amountContainer.innerHTML = mainPresets
     .map((p) => `<button type="button" class="mini-chip" data-preset-amount="${p.val}">${p.label}</button>`)
     .join('');
@@ -189,6 +206,12 @@ function renderQuickChips() {
   dcaContainer.innerHTML = dcaPresets
     .map((p) => `<button type="button" class="mini-chip" data-preset-dca="${p.val}">${p.label}</button>`)
     .join('');
+
+  if (expenseContainer) {
+    expenseContainer.innerHTML = expensePresets
+      .map((p) => `<button type="button" class="mini-chip" data-preset-expense="${p.val}">${p.label}</button>`)
+      .join('');
+  }
 }
 
 function renderTopbarStatus() {
@@ -514,12 +537,15 @@ function updatePortfolioLiveWidgets(sim) {
 
     if (prevEl && pata) {
       const c = pata.compra;
+      const rm = pata.rentaMensualPata;
+      const rindeMesVista =
+        state.modoRetiro === 'sostenible' ? rm?.retiroSostenibleVista || 0 : rm?.retiroNominalVista || 0;
       if (alloc.montoInput <= 0) {
         prevEl.className = 'alloc-buy-preview';
-        prevEl.innerHTML = `<span>Sin monto asignado</span><span>$ 0</span>`;
+        prevEl.innerHTML = `<span>Sin monto asignado</span><span>$ 0 / mes</span>`;
       } else if (c.alertaMinimo) {
         prevEl.className = 'alloc-buy-preview is-warning';
-        prevEl.innerHTML = `<span>Insuficiente para 1 unidad entera</span><span class="num">Mín. $ ${c.minimoUnCedearARS.toLocaleString('es-AR')} ARS</span>`;
+        prevEl.innerHTML = `<span>Insuficiente p/ 1 u. entera</span><span class="num">Mín. $ ${c.minimoUnCedearARS.toLocaleString('es-AR')} ARS</span>`;
       } else {
         prevEl.className = 'alloc-buy-preview';
         const cantStr = c.esEntero
@@ -527,11 +553,7 @@ function updatePortfolioLiveWidgets(sim) {
           : c.decimalesCantidad
             ? c.cantidad.toFixed(c.decimalesCantidad)
             : Math.round(c.cantidad).toLocaleString('es-AR');
-        const rightNote =
-          c.sobranteARS > 1
-            ? `Sobrante $ ${Math.round(c.sobranteARS).toLocaleString('es-AR')}`
-            : c.precioUnitarioLabel;
-        prevEl.innerHTML = `<span>Compra <strong class="num">${cantStr} ${c.unidad}</strong></span><span class="num">${rightNote}</span>`;
+        prevEl.innerHTML = `<span>Compra <strong class="num">${cantStr} ${c.unidad}</strong></span><span class="num" style="color: var(--accent-primary); font-weight: 700;">+${fmtMoney(rindeMesVista, state.vistaResultados)}/mes</span>`;
       }
     }
   });
@@ -590,6 +612,109 @@ function syncDynamicRateField() {
   }
 }
 
+function renderMonthlyCashflowHero(sim) {
+  const rm = sim.rentaMensual;
+  if (!rm) return;
+
+  const esSostenible = state.modoRetiro === 'sostenible';
+  document.getElementById('btn-retiro-nominal').classList.toggle('is-active', !esSostenible);
+  document.getElementById('btn-retiro-sostenible').classList.toggle('is-active', esSostenible);
+
+  document.getElementById('cashflow-mode-subtitle').textContent = esSostenible
+    ? 'Retiro limpio mensual (cuidando tu capital de la inflación y sin vender tus USD)'
+    : 'Toda la ganancia estimada generada cada 30 días para tus gastos';
+
+  document.getElementById('hero-monthly-amount').textContent = fmtMoney(
+    rm.retiroElegidoVista,
+    state.vistaResultados
+  );
+
+  const eqUsdText =
+    state.vistaResultados === 'USD_MEP'
+      ? `≈ $ ${Math.round(rm.retiroElegidoARS).toLocaleString('es-AR')} ARS/mes`
+      : `≈ US$ ${rm.retiroElegidoUSD.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MEP/mes`;
+
+  document.getElementById('hero-monthly-subs').innerHTML = `
+    <span><strong>${eqUsdText}</strong></span>
+    <span>·</span>
+    <span>Por día: <strong>${fmtMoney(rm.porDiaVista, state.vistaResultados)}</strong></span>
+    <span>·</span>
+    <span>Por semana: <strong>${fmtMoney(rm.porSemanaVista, state.vistaResultados)}</strong></span>
+  `;
+
+  const consVal = esSostenible
+    ? rm.porEscenario.conservador.retiroSostenibleVista
+    : rm.porEscenario.conservador.retiroNominalVista;
+  const optVal = esSostenible
+    ? rm.porEscenario.optimista.retiroSostenibleVista
+    : rm.porEscenario.optimista.retiroNominalVista;
+
+  document.getElementById('hero-monthly-compare').innerHTML = `
+    <div class="cashflow-compare-line">
+      <span style="color: var(--text-muted);">Toda la ganancia:</span>
+      <strong>${fmtMoney(rm.retiroNominalVista, state.vistaResultados)}/mes (${rm.tasaMensualNominalPct.toFixed(2)}%)</strong>
+    </div>
+    <div class="cashflow-compare-line">
+      <span style="color: var(--text-muted);">Cuidando capital:</span>
+      <strong style="color: var(--accent-primary);">${fmtMoney(rm.retiroSostenibleVista, state.vistaResultados)}/mes (${rm.tasaMensualSosteniblePct.toFixed(2)}%)</strong>
+    </div>
+    <div class="cashflow-compare-line">
+      <span style="color: var(--text-muted);">Rango mes 1:</span>
+      <span>${fmtMoney(consVal, state.vistaResultados, true)} a ${fmtMoney(optVal, state.vistaResultados, true)}</span>
+    </div>
+  `;
+
+  const noteEl = document.getElementById('hero-monthly-note');
+  if (esSostenible) {
+    noteEl.innerHTML =
+      `<strong>Modo Cuidando Capital:</strong> Reinvertís la inflación mensual (${state.assumptions.inflacionMensualPct.toFixed(1)}%) en activos en pesos y mantenés intactos tus dólares base, retirando solo el excedente real para gastar tranquilo.`;
+  } else {
+    noteEl.innerHTML =
+      `<strong>Ojo con la inflación:</strong> Si retirás el 100% de la ganancia nominal todos los meses sin reinvertir una parte, en 1 año tu capital pierde aprox. <strong>-${rm.perdidaPoderCompra12mPct.toFixed(1)}%</strong> de poder de compra (con inflación de ${state.assumptions.inflacionMensualPct.toFixed(1)}%/mes). Probá el botón <em>"Cuidando capital"</em> para comparar.`;
+  }
+
+  // Meta de gastos mensuales
+  const mg = rm.metaGastos;
+  const progressBox = document.getElementById('expenses-progress-box');
+  const applyBtn = document.getElementById('btn-apply-needed-capital');
+
+  if (!mg || mg.gastoObjetivoInput <= 0) {
+    progressBox.hidden = true;
+    lastCapitalNecesarioInput = null;
+    return;
+  }
+
+  progressBox.hidden = false;
+  const pct = mg.coberturaPct || 0;
+  document.getElementById('expenses-bar-fill').style.width = `${Math.min(100, Math.max(0, pct)).toFixed(1)}%`;
+
+  const currIn = state.monedaInput === 'USD' ? 'USD' : 'ARS';
+  if (pct >= 100) {
+    const sobra = rm.retiroElegidoVista - mg.gastoObjetivoVista;
+    document.getElementById('expenses-coverage-text').innerHTML =
+      `<span style="color: var(--positive);">¡Cubrís el ${pct.toFixed(0)}% de tus gastos mensuales!</span>`;
+    document.getElementById('expenses-missing-text').textContent =
+      `Te sobran +${fmtMoney(Math.max(0, sobra), state.vistaResultados)}/mes`;
+  } else {
+    document.getElementById('expenses-coverage-text').textContent =
+      `Cubrís el ${pct.toFixed(1)}% de tus gastos mensuales`;
+    document.getElementById('expenses-missing-text').textContent =
+      `Te faltan ${fmtMoney(mg.faltanteMensualVista, state.vistaResultados)}/mes`;
+  }
+
+  if (mg.capitalNecesarioInput && mg.capitalNecesarioInput > 0) {
+    lastCapitalNecesarioInput = mg.capitalNecesarioInput;
+    document.getElementById('expenses-needed-capital').innerHTML =
+      `Capital necesario p/ cubrir <strong>${fmtMoney(mg.gastoObjetivoInput, currIn)}/mes</strong>: <strong>${fmtMoney(mg.capitalNecesarioInput, currIn)}</strong>`;
+    applyBtn.hidden = Math.abs(mg.capitalNecesarioInput - state.montoInput) < (currIn === 'USD' ? 5 : 5000);
+  } else {
+    lastCapitalNecesarioInput = null;
+    document.getElementById('expenses-needed-capital').textContent =
+      'Con la inflación actual este criterio requiere mayor tasa real para retiro neto positivo.';
+    applyBtn.hidden = true;
+  }
+}
+
 function renderPortfolioXray(sim) {
   const xrayEl = document.getElementById('portfolio-xray');
   if (state.mode !== 'custom' || !sim.carteraResumen) {
@@ -621,7 +746,7 @@ function renderPortfolioXray(sim) {
   document.getElementById('sweep-amount-tag').textContent =
     `$ ${Math.round(cm.sobranteTotalARS).toLocaleString('es-AR')} ARS (${(state.assumptions.tnaFciSobrante * 100).toFixed(1)}% TNA)`;
 
-  // Lista de atribución por activo a 1 año
+  // Lista de atribución por activo (mensual + 1 año)
   const maxFinal = Math.max(...cm.patas.map((p) => p.proyeccion1yVista || 0), 1);
   const attrEl = document.getElementById('attribution-list');
 
@@ -633,6 +758,11 @@ function renderPortfolioXray(sim) {
   attrEl.innerHTML = cm.patas
     .map((pata, idx) => {
       const c = pata.compra;
+      const rmPata = pata.rentaMensualPata;
+      const rindeMes =
+        state.modoRetiro === 'sostenible'
+          ? rmPata?.retiroSostenibleVista || 0
+          : rmPata?.retiroNominalVista || 0;
       const cantStr = c.esEntero
         ? c.cantidad.toLocaleString('es-AR')
         : c.decimalesCantidad
@@ -640,7 +770,6 @@ function renderPortfolioXray(sim) {
           : Math.round(c.cantidad).toLocaleString('es-AR');
       const color = getInstColor(pata.instrument, idx);
       const barWidth = Math.max(3, ((pata.proyeccion1yVista || 0) / maxFinal) * 100);
-      const isPos = pata.ganancia1yVista >= 0;
       const currInput = state.monedaInput === 'USD' ? 'USD' : 'ARS';
 
       return `
@@ -650,14 +779,14 @@ function renderPortfolioXray(sim) {
             <div class="attribution-asset-info">
               <span class="attribution-asset-name">${pata.instrument.nombre} (${pata.pesoPct.toFixed(1)}%)</span>
               <span class="attribution-asset-sub num">
-                Asignado: ${fmtMoney(pata.montoAsignadoInput, currInput)} → ${cantStr} ${c.unidad}
+                Hoy: ${fmtMoney(pata.montoAsignadoInput, currInput)} (${cantStr} ${c.unidad})
               </span>
             </div>
           </div>
           <div class="attribution-values num">
-            <span class="attribution-final">${fmtMoney(pata.proyeccion1yVista, state.vistaResultados)}</span>
-            <span class="attribution-gain ${isPos ? '' : 'neg'}">
-              ${isPos ? '+' : '-'}${fmtMoney(Math.abs(pata.ganancia1yVista), state.vistaResultados, true)} (${fmtSignedPct(pata.rendimiento1yPct)})
+            <span class="attribution-final" style="color: var(--accent-primary);">+${fmtMoney(rindeMes, state.vistaResultados)}/mes</span>
+            <span class="attribution-gain">
+              A 1 año: ${fmtMoney(pata.proyeccion1yVista, state.vistaResultados, true)} (${fmtSignedPct(pata.rendimiento1yPct)})
             </span>
           </div>
           <div class="attribution-bar-track">
@@ -673,6 +802,7 @@ function renderSimulation() {
   const isInputUSD = state.monedaInput === 'USD';
   document.getElementById('prefix-monto').textContent = isInputUSD ? 'US$' : '$';
   document.getElementById('prefix-dca').textContent = isInputUSD ? 'US$' : '$';
+  document.getElementById('prefix-gasto').textContent = isInputUSD ? 'US$' : '$';
 
   const equivEl = document.getElementById('equiv-monto-hint');
   if (isInputUSD) {
@@ -710,10 +840,13 @@ function renderSimulation() {
     montoInput: state.montoInput,
     monedaInput: state.monedaInput,
     aporteMensualInput: state.aporteMensualInput,
+    gastoMensualObjetivoInput: state.gastoMensualObjetivoInput,
+    modoRetiro: state.modoRetiro,
     vistaResultados: state.vistaResultados,
     assumptions: state.assumptions
   });
 
+  renderMonthlyCashflowHero(sim);
   updatePortfolioLiveWidgets(sim);
 
   const titleEl = document.getElementById('active-asset-title');
@@ -1107,6 +1240,8 @@ function bindEvents() {
         state.montoInput = Math.max(10, Math.round(state.montoInput / mep));
         state.aporteMensualInput =
           state.aporteMensualInput > 0 ? Math.max(5, Math.round(state.aporteMensualInput / mep)) : 0;
+        state.gastoMensualObjetivoInput =
+          state.gastoMensualObjetivoInput > 0 ? Math.max(10, Math.round(state.gastoMensualObjetivoInput / mep)) : 0;
         state.customAllocations = state.customAllocations.map((a) => ({
           ...a,
           montoInput: a.montoInput > 0 ? Math.max(1, Math.round(a.montoInput / mep)) : 0
@@ -1115,6 +1250,10 @@ function bindEvents() {
         state.montoInput = Math.round((state.montoInput * mep) / 1000) * 1000;
         state.aporteMensualInput =
           state.aporteMensualInput > 0 ? Math.round((state.aporteMensualInput * mep) / 1000) * 1000 : 0;
+        state.gastoMensualObjetivoInput =
+          state.gastoMensualObjetivoInput > 0
+            ? Math.round((state.gastoMensualObjetivoInput * mep) / 1000) * 1000
+            : 0;
         state.customAllocations = state.customAllocations.map((a) => ({
           ...a,
           montoInput: Math.round((a.montoInput * mep) / 1000) * 1000
@@ -1127,10 +1266,58 @@ function bindEvents() {
       );
       montoEl.value = formatInputInteger(state.montoInput);
       document.getElementById('input-dca').value = formatInputInteger(state.aporteMensualInput);
+      document.getElementById('input-gasto-mensual').value = formatInputInteger(state.gastoMensualObjetivoInput);
       renderQuickChips();
       if (state.mode === 'custom') renderPortfolioBuilderStructure();
       renderSimulation();
     });
+  });
+
+  // Switch criterio de retiro mensual (Toda la ganancia vs Cuidando capital)
+  document.querySelectorAll('[data-retiro]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.modoRetiro = btn.dataset.retiro;
+      renderSimulation();
+    });
+  });
+
+  // Meta de gastos mensuales
+  const gastoEl = document.getElementById('input-gasto-mensual');
+  gastoEl.addEventListener('input', (e) => {
+    state.gastoMensualObjetivoInput = parseLocaleNumber(e.target.value);
+    renderSimulation();
+  });
+  gastoEl.addEventListener('blur', (e) => {
+    e.target.value = formatInputInteger(state.gastoMensualObjetivoInput);
+  });
+
+  document.getElementById('quick-expense-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-preset-expense]');
+    if (!chip) return;
+    state.gastoMensualObjetivoInput = Number(chip.dataset.presetExpense);
+    gastoEl.value = formatInputInteger(state.gastoMensualObjetivoInput);
+    renderSimulation();
+  });
+
+  document.getElementById('btn-apply-needed-capital').addEventListener('click', () => {
+    if (!lastCapitalNecesarioInput || lastCapitalNecesarioInput <= 0) return;
+    state.montoInput = lastCapitalNecesarioInput;
+    montoEl.value = formatInputInteger(lastCapitalNecesarioInput);
+
+    if (state.mode === 'custom' && state.customAllocations.length > 0) {
+      const rebal = rebalanceRemainingAmount(
+        lastCapitalNecesarioInput,
+        state.customAllocations,
+        null,
+        state.monedaInput
+      );
+      state.customAllocations = rebal.allocations.map((d) => ({
+        instrumentId: d.instrumentId,
+        montoInput: d.montoInput
+      }));
+      renderPortfolioBuilderStructure();
+    }
+    renderSimulation();
   });
 
   document.getElementById('quick-amount-chips').addEventListener('click', (e) => {

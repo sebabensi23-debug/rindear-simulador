@@ -758,8 +758,233 @@ export function rebalanceRemainingAmount(
 }
 
 /**
+ * Calcula cuánto genera de ganancia retirables a 30 días un activo individual:
+ * - `retiroNominalARS`: toda la ganancia en pesos del mes (sin reinvertir inflación).
+ * - `retiroSostenibleARS`: ganancia retirable cuidando el capital (reinvirtiendo inflación en activos ARS
+ *   o manteniendo 100% intacto el capital en dólares en activos dolarizados).
+ */
+export function computeLegMonthlyCashflow(
+  instrument,
+  montoBrutoARS,
+  vistaResultados,
+  assumptions,
+  scenario = 'esperado'
+) {
+  const cleanMonto = Math.max(0, Number(montoBrutoARS) || 0);
+  const dolarMEP = Number(assumptions.dolarMEP) || 1661.9;
+  const infMensual = (Number(assumptions.inflacionMensualPct) || 0) / 100;
+  const varCCL = (Number(assumptions.variacionAnualCCLPct) || 0) / 100;
+  const varMEP = (Number(assumptions.variacionAnualMEPPct) || 0) / 100;
+  const mep30d = dolarMEP * Math.pow(1 + varMEP, 30 / 365);
+
+  if (!instrument || cleanMonto <= 0) {
+    return {
+      retiroNominalARS: 0,
+      retiroNominalUSD: 0,
+      retiroNominalVista: 0,
+      retiroSostenibleARS: 0,
+      retiroSostenibleUSD: 0,
+      retiroSostenibleVista: 0,
+      tasaNominalMensualPct: 0,
+      tasaSostenibleMensualPct: 0,
+      erosionCapitalMensualARS: 0
+    };
+  }
+
+  const horizon30d = { key: '30d', etiqueta: '30 días', dias: 30, meses: 1 };
+  const sim30d = simulateSingleInstrumentHorizon(instrument, cleanMonto, 0, horizon30d, scenario, assumptions);
+  const capital30dARS = sim30d.capitalFinalNominalARS;
+
+  const gananciaBrutaARS = capital30dARS - cleanMonto;
+  const retiroNominalARS = Math.max(0, gananciaBrutaARS);
+
+  let umbralCapitalProtegidoARS;
+  if (ARS_FIXED_FAMILIES.has(instrument.familia)) {
+    umbralCapitalProtegidoARS = cleanMonto * (1 + infMensual);
+  } else if (instrument.familia === 'cedear' || instrument.familia === 'merval') {
+    umbralCapitalProtegidoARS = cleanMonto * Math.pow(1 + varCCL, 30 / 365);
+  } else {
+    umbralCapitalProtegidoARS = cleanMonto * Math.pow(1 + varMEP, 30 / 365);
+  }
+
+  const excedenteSostenibleARS = capital30dARS - umbralCapitalProtegidoARS;
+  const retiroSostenibleARS = Math.max(0, excedenteSostenibleARS);
+  const erosionCapitalMensualARS = Math.max(0, cleanMonto * (1 + infMensual) - (capital30dARS - retiroNominalARS));
+
+  const toView30d = (arsVal) => {
+    if (vistaResultados === 'USD_MEP') return mep30d > 0 ? arsVal / mep30d : 0;
+    if (vistaResultados === 'REAL_ARS') return arsVal / (1 + infMensual);
+    return arsVal;
+  };
+
+  return {
+    retiroNominalARS,
+    retiroNominalUSD: mep30d > 0 ? retiroNominalARS / mep30d : 0,
+    retiroNominalVista: toView30d(retiroNominalARS),
+    retiroSostenibleARS,
+    retiroSostenibleUSD: mep30d > 0 ? retiroSostenibleARS / mep30d : 0,
+    retiroSostenibleVista: toView30d(retiroSostenibleARS),
+    tasaNominalMensualPct: (retiroNominalARS / cleanMonto) * 100,
+    tasaSostenibleMensualPct: (retiroSostenibleARS / cleanMonto) * 100,
+    erosionCapitalMensualARS
+  };
+}
+
+function buildRentaMensualSummary({
+  mode,
+  instrument,
+  rawLegs,
+  montoBrutoARS,
+  monedaInput,
+  vistaResultados,
+  assumptions,
+  gastoMensualObjetivoInput = 0,
+  modoRetiro = 'nominal' // 'nominal' | 'sostenible'
+}) {
+  const dolarMEP = Number(assumptions.dolarMEP) || 1661.9;
+  const infMensual = (Number(assumptions.inflacionMensualPct) || 0) / 100;
+  const portfolioAssumptions = {
+    ...assumptions,
+    tnaOverride: null,
+    tirOverride: null,
+    temOverride: null,
+    retornoUSDOverride: null
+  };
+
+  const evalForBaseAndScenario = (baseARS, sc) => {
+    if (baseARS <= 0) {
+      return {
+        retiroNominalARS: 0,
+        retiroNominalUSD: 0,
+        retiroNominalVista: 0,
+        retiroSostenibleARS: 0,
+        retiroSostenibleUSD: 0,
+        retiroSostenibleVista: 0
+      };
+    }
+
+    if (mode === 'mix' || mode === 'custom') {
+      const legs = Array.isArray(rawLegs) ? rawLegs : [];
+      const sumWeights = legs.reduce((acc, l) => acc + (l.peso || 0), 0);
+      if (!legs.length) {
+        return {
+          retiroNominalARS: 0,
+          retiroNominalUSD: 0,
+          retiroNominalVista: 0,
+          retiroSostenibleARS: 0,
+          retiroSostenibleUSD: 0,
+          retiroSostenibleVista: 0
+        };
+      }
+      return legs.reduce(
+        (acc, leg) => {
+          const w = sumWeights > 0 ? leg.peso / sumWeights : 1 / legs.length;
+          const m = computeLegMonthlyCashflow(
+            leg.instrument,
+            baseARS * w,
+            vistaResultados,
+            portfolioAssumptions,
+            sc
+          );
+          acc.retiroNominalARS += m.retiroNominalARS;
+          acc.retiroNominalUSD += m.retiroNominalUSD;
+          acc.retiroNominalVista += m.retiroNominalVista;
+          acc.retiroSostenibleARS += m.retiroSostenibleARS;
+          acc.retiroSostenibleUSD += m.retiroSostenibleUSD;
+          acc.retiroSostenibleVista += m.retiroSostenibleVista;
+          return acc;
+        },
+        {
+          retiroNominalARS: 0,
+          retiroNominalUSD: 0,
+          retiroNominalUSD_mep: 0,
+          retiroNominalVista: 0,
+          retiroSostenibleARS: 0,
+          retiroSostenibleUSD: 0,
+          retiroSostenibleVista: 0
+        }
+      );
+    }
+
+    return computeLegMonthlyCashflow(instrument, baseARS, vistaResultados, assumptions, sc);
+  };
+
+  const porEscenario = {
+    conservador: evalForBaseAndScenario(montoBrutoARS, 'conservador'),
+    esperado: evalForBaseAndScenario(montoBrutoARS, 'esperado'),
+    optimista: evalForBaseAndScenario(montoBrutoARS, 'optimista')
+  };
+
+  const esp = porEscenario.esperado;
+  const esSostenible = modoRetiro === 'sostenible';
+  const retiroElegidoARS = esSostenible ? esp.retiroSostenibleARS : esp.retiroNominalARS;
+  const retiroElegidoUSD = esSostenible ? esp.retiroSostenibleUSD : esp.retiroNominalUSD;
+  const retiroElegidoVista = esSostenible ? esp.retiroSostenibleVista : esp.retiroNominalVista;
+
+  // Referencia sobre $10M ARS para poder estimar el capital necesario aun si el usuario puso $0 o un monto chico
+  const refCapitalARS = montoBrutoARS >= 500_000 ? montoBrutoARS : 10_000_000;
+  const refEval = montoBrutoARS >= 500_000 ? esp : evalForBaseAndScenario(refCapitalARS, 'esperado');
+  const tasaNominalRef = refCapitalARS > 0 ? refEval.retiroNominalARS / refCapitalARS : 0;
+  const tasaSostenibleRef = refCapitalARS > 0 ? refEval.retiroSostenibleARS / refCapitalARS : 0;
+  const tasaActivaRef = esSostenible ? tasaSostenibleRef : tasaNominalRef;
+
+  const gastoObjetivoClean = Math.max(0, Number(gastoMensualObjetivoInput) || 0);
+  const gastoObjetivoARS = normalizeInputToARS(gastoObjetivoClean, monedaInput, dolarMEP);
+  const gastoObjetivoVista = convertOutputDisplay(gastoObjetivoARS, 0, vistaResultados, assumptions);
+
+  const coberturaPct =
+    gastoObjetivoARS > 0 ? Math.min(999, (retiroElegidoARS / gastoObjetivoARS) * 100) : null;
+  const faltanteMensualARS = Math.max(0, gastoObjetivoARS - retiroElegidoARS);
+  const faltanteMensualVista = Math.max(0, gastoObjetivoVista - retiroElegidoVista);
+
+  const capitalNecesarioARS =
+    gastoObjetivoARS > 0 && tasaActivaRef > 0.0001 ? gastoObjetivoARS / tasaActivaRef : null;
+  const capitalNecesarioInput =
+    capitalNecesarioARS !== null
+      ? monedaInput === 'USD'
+        ? Math.ceil(capitalNecesarioARS / dolarMEP)
+        : Math.ceil(capitalNecesarioARS / 1000) * 1000
+      : null;
+
+  // Poder adquisitivo del capital al cabo de 12 meses si se retira todo lo nominal cada mes
+  const poderCompraCapital12mNominalPct = (1 / Math.pow(1 + infMensual, 12)) * 100;
+  const perdidaPoderCompra12mPct = Math.max(0, 100 - poderCompraCapital12mNominalPct);
+
+  return {
+    modoRetiro,
+    retiroElegidoARS,
+    retiroElegidoUSD,
+    retiroElegidoVista,
+    porDiaARS: retiroElegidoARS / 30,
+    porDiaVista: retiroElegidoVista / 30,
+    porSemanaVista: retiroElegidoVista / (30 / 7),
+    retiroNominalARS: esp.retiroNominalARS,
+    retiroNominalUSD: esp.retiroNominalUSD,
+    retiroNominalVista: esp.retiroNominalVista,
+    retiroSostenibleARS: esp.retiroSostenibleARS,
+    retiroSostenibleUSD: esp.retiroSostenibleUSD,
+    retiroSostenibleVista: esp.retiroSostenibleVista,
+    tasaMensualNominalPct: tasaNominalRef * 100,
+    tasaMensualSosteniblePct: tasaSostenibleRef * 100,
+    poderCompraCapital12mNominalPct,
+    perdidaPoderCompra12mPct,
+    porEscenario,
+    metaGastos: {
+      gastoObjetivoInput: gastoObjetivoClean,
+      gastoObjetivoARS,
+      gastoObjetivoVista,
+      coberturaPct,
+      faltanteMensualARS,
+      faltanteMensualVista,
+      capitalNecesarioARS,
+      capitalNecesarioInput
+    }
+  };
+}
+
+/**
  * Construye la simulación multi-activo compartida para `mode: 'mix'` y `mode: 'custom'`,
- * incluyendo `compraHoyMix` enriquecido (desglose 1 año por pata) y `carteraResumen`.
+ * incluyendo `compraHoyMix` enriquecido (desglose 1 año y mensual por pata), `carteraResumen` y `rentaMensual`.
  */
 function runPortfolioSimulation({
   mode,
@@ -770,8 +995,11 @@ function runPortfolioSimulation({
   sumaMontoBrutoARS,
   montoObjetivoInput,
   montoObjetivoARS,
+  monedaInput,
   vistaResultados,
-  assumptions
+  assumptions,
+  gastoMensualObjetivoInput = 0,
+  modoRetiro = 'nominal'
 }) {
   const portfolioAssumptions = {
     ...assumptions,
@@ -786,6 +1014,12 @@ function runPortfolioSimulation({
   const legsToday = rawLegs.map((leg) => {
     const compra = getPurchaseTodaySummary(leg.instrument, leg.montoAsignadoARS, portfolioAssumptions);
     const capitalInicialVista = convertOutputDisplay(leg.montoAsignadoARS, 0, vistaResultados, assumptions);
+    const rentaMensualPata = computeLegMonthlyCashflow(
+      leg.instrument,
+      leg.montoAsignadoARS,
+      vistaResultados,
+      portfolioAssumptions
+    );
 
     const sim1y = simulateSingleInstrumentHorizon(
       leg.instrument,
@@ -825,6 +1059,7 @@ function runPortfolioSimulation({
       proyeccion1yVista,
       ganancia1yVista,
       rendimiento1yPct,
+      rentaMensualPata,
       instrument: leg.instrument,
       compra
     };
@@ -940,6 +1175,17 @@ function runPortfolioSimulation({
       ? `Perfil ${riesgoEtiqueta} · ${exposicionARS_Pct.toFixed(0)}% ARS / ${exposicionDolarizada_Pct.toFixed(0)}% Dolarizado`
       : 'Asigná montos a uno o más instrumentos para simular tu cartera a medida.');
 
+  const rentaMensual = buildRentaMensualSummary({
+    mode,
+    rawLegs,
+    montoBrutoARS: sumaMontoBrutoARS,
+    monedaInput,
+    vistaResultados,
+    assumptions,
+    gastoMensualObjetivoInput,
+    modoRetiro
+  });
+
   return {
     mode,
     tituloActivo: finalTitulo,
@@ -956,13 +1202,14 @@ function runPortfolioSimulation({
       patas: legsToday
     },
     carteraResumen,
+    rentaMensual,
     proyecciones,
     serieMensual
   };
 }
 
 /**
- * Ejecuta la simulación completa (Compra Hoy + 3 Plazos x 3 Escenarios + Serie mensual para Chart.js)
+ * Ejecuta la simulación completa (Compra Hoy + Renta Mensual para Gastos + 3 Plazos x 3 Escenarios + Serie mensual)
  * soportando instrumento individual ('single'), Mix Automático ('mix') y Cartera Personalizada ('custom').
  */
 export function runFullSimulation({
@@ -974,6 +1221,8 @@ export function runFullSimulation({
   montoInput,
   monedaInput,
   aporteMensualInput,
+  gastoMensualObjetivoInput = 0,
+  modoRetiro = 'nominal', // 'nominal' | 'sostenible'
   vistaResultados, // 'ARS' | 'USD_MEP' | 'REAL_ARS'
   assumptions
 }) {
@@ -1036,8 +1285,11 @@ export function runFullSimulation({
       sumaMontoBrutoARS,
       montoObjetivoInput,
       montoObjetivoARS: montoBrutoARS,
+      monedaInput,
       vistaResultados,
-      assumptions
+      assumptions,
+      gastoMensualObjetivoInput,
+      modoRetiro
     });
   }
 
@@ -1074,13 +1326,26 @@ export function runFullSimulation({
       sumaMontoBrutoARS,
       montoObjetivoInput,
       montoObjetivoARS: montoBrutoARS,
+      monedaInput,
       vistaResultados,
-      assumptions
+      assumptions,
+      gastoMensualObjetivoInput,
+      modoRetiro
     });
   }
 
   // Modo instrumento único
   const compraHoy = getPurchaseTodaySummary(instrument, montoBrutoARS, assumptions);
+  const rentaMensual = buildRentaMensualSummary({
+    mode: 'single',
+    instrument,
+    montoBrutoARS,
+    monedaInput,
+    vistaResultados,
+    assumptions,
+    gastoMensualObjetivoInput,
+    modoRetiro
+  });
 
   const proyecciones = HORIZONS.map((horizon) => {
     const escenarios = {};
@@ -1144,6 +1409,7 @@ export function runFullSimulation({
     aporteBrutoARS,
     capitalInicialVista: convertBaseToday(montoBrutoARS),
     compraHoy,
+    rentaMensual,
     proyecciones,
     serieMensual
   };

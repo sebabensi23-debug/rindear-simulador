@@ -434,10 +434,35 @@ assert.equal(zeroAndInvalidCustom.carteraResumen.cantidadActivos, 0, 'Patas con 
 assert.ok(!Number.isNaN(zeroAndInvalidCustom.carteraResumen.riesgoScore));
 assert.equal(zeroAndInvalidCustom.proyecciones[2].escenarios.esperado.capitalFinalVista, 0);
 
-// 12. Verificar integración de servicio de mercado en vivo
+// 12. Verificar cálculo de renta mensual retirable para gastos mensuales (nominal, sostenible y capital requerido)
+const rentaSim = runFullSimulation({
+  mode: 'custom',
+  customAllocations: [
+    { instrumentId: 'LECAP_S31E7', montoInput: 6_000_000 },
+    { instrumentId: 'ON_CORP', montoInput: 4_000_000 }
+  ],
+  catalogMap,
+  montoInput: 10_000_000,
+  monedaInput: 'ARS',
+  aporteMensualInput: 0,
+  gastoMensualObjetivoInput: 500_000,
+  modoRetiro: 'nominal',
+  vistaResultados: 'ARS',
+  assumptions: baseAssumptions
+});
+assert.ok(rentaSim.rentaMensual.retiroNominalARS > 150_000, 'Debe generar renta mensual nominal positiva');
+assert.ok(
+  rentaSim.rentaMensual.retiroSostenibleARS < rentaSim.rentaMensual.retiroNominalARS,
+  'El retiro sostenible cuidando capital debe ser menor al retiro total nominal'
+);
+assert.ok(rentaSim.rentaMensual.metaGastos.coberturaPct > 0 && rentaSim.rentaMensual.metaGastos.coberturaPct < 100);
+assert.ok(rentaSim.rentaMensual.metaGastos.capitalNecesarioInput > 10_000_000);
+assert.ok(rentaSim.compraHoyMix.patas[0].rentaMensualPata.retiroNominalARS > 0);
+
+// 13. Verificar integración de servicio de mercado en vivo
 const liveState = await loadLiveMarketData();
 assert.ok(liveState.fx.dolarMEP > 0 && liveState.fx.dolarCCL > 0);
-console.log('Tests matemáticos (single, mix, custom, FCI sobrante, DCA y utilidades) y de API superados con éxito:', {
+console.log('Tests matemáticos (single, mix, custom, renta mensual, FCI sobrante, DCA) y de API superados con éxito:', {
   dolarMEP: liveState.fx.dolarMEP,
   dolarCCL: liveState.fx.dolarCCL,
   fuente: liveState.status.fuenteResumen
