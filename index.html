@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RindeAR · Simulador y Armador de Cartera de Inversiones en Argentina</title>
+  <meta
+    name="description"
+    content="Simulador minimalista y constructor de carteras en Argentina: invertí en un instrumento o distribuí distintos montos entre Lecaps, Caución, FCI, CEDEARs, ONs, AL30, Merval y Bitcoin."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles/index.css" />
+  <script src="./vendor/chart.umd.js" defer></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barra superior: Marca + Indicador discreto Dólar MEP / CCL + Tema -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">R$</div>
+        <div>
+          <h1 class="brand-title">RindeAR · Simulador de Inversiones</h1>
+          <p class="brand-subtitle">Simulá un activo o distribuí distintos montos en tu propia cartera</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="fx-pill" id="fx-status-pill" aria-live="polite">
+          <span class="status-dot" id="fx-status-dot"></span>
+          <span>MEP <strong class="num" id="topbar-mep">$ 1.661,90</strong></span>
+          <span class="fx-sep">·</span>
+          <span>CCL <strong class="num" id="topbar-ccl">$ 1.751,30</strong></span>
+          <span class="fx-sep">·</span>
+          <span class="fx-time" id="topbar-updated">Cargando...</span>
+        </div>
+
+        <button
+          type="button"
+          id="btn-refresh-quotes"
+          class="icon-btn"
+          title="Actualizar cotizaciones en vivo"
+          aria-label="Actualizar cotizaciones en vivo"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          id="btn-theme-toggle"
+          class="icon-btn"
+          title="Cambiar modo oscuro o claro"
+          aria-label="Cambiar modo oscuro o claro"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <!-- COLUMNA IZQUIERDA: Presupuesto + Selector / Distribución Multi-Activo -->
+      <aside class="stack col-inputs" aria-label="Configuración de inversión">
+        <!-- 1. Panel Superior de Monto, DCA y Moneda de Vista -->
+        <section class="card" aria-labelledby="label-monto">
+          <div class="field-header">
+            <label class="field-label" id="label-monto" for="input-monto">Monto total objetivo</label>
+            <div class="segmented-sm" role="group" aria-label="Moneda de ingreso">
+              <button type="button" id="btn-input-ars" class="seg-btn is-active" data-currency="ARS">ARS</button>
+              <button type="button" id="btn-input-usd" class="seg-btn" data-currency="USD">USD</button>
+            </div>
+          </div>
+
+          <div class="amount-box">
+            <span class="currency-prefix" id="prefix-monto">$</span>
+            <input
+              type="text"
+              inputmode="decimal"
+              id="input-monto"
+              class="amount-input"
+              value="1.000.000"
+              autocomplete="off"
+              aria-describedby="equiv-monto-hint"
+            />
+          </div>
+
+          <div class="quick-amounts">
+            <span class="equiv-hint num" id="equiv-monto-hint">≈ US$ 601,72 MEP</span>
+            <div class="chip-group" id="quick-amount-chips"></div>
+          </div>
+
+          <!-- Input opcional colapsable: DCA / Aporte mensual -->
+          <div class="dca-collapsible">
+            <button
+              type="button"
+              id="btn-toggle-dca"
+              class="dca-toggle-btn"
+              aria-expanded="false"
+              aria-controls="dca-panel-body"
+            >
+              <span>+ ¿Sumás un aporte mensual? (DCA)</span>
+              <span class="dca-badge" id="dca-status-badge">Opcional</span>
+            </button>
+
+            <div class="dca-body" id="dca-panel-body" hidden>
+              <div class="dca-input-row">
+                <span class="currency-prefix" id="prefix-dca" style="font-size: 0.98rem;">$</span>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  id="input-dca"
+                  class="dca-input"
+                  value="0"
+                  placeholder="0"
+                  autocomplete="off"
+                />
+                <button type="button" id="btn-clear-dca" class="mini-chip" title="Sin aporte mensual">Limpiar</button>
+              </div>
+              <div class="quick-amounts" style="margin-top: 6px;">
+                <span class="equiv-hint">Se capitaliza mes a mes según proporción</span>
+                <div class="chip-group" id="quick-dca-chips"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Switch rápido de visualización de resultados -->
+          <div class="view-switch-wrap">
+            <div class="field-header" style="margin-bottom: 6px;">
+              <span class="field-label">Ver resultados en</span>
+            </div>
+            <div class="view-switch" role="group" aria-label="Modo de visualización de resultados">
+              <button type="button" id="btn-view-ars" class="view-btn is-active" data-view="ARS">Pesos (ARS)</button>
+              <button type="button" id="btn-view-mep" class="view-btn" data-view="USD_MEP">Dólares MEP</button>
+              <button type="button" id="btn-view-real" class="view-btn" data-view="REAL_ARS">Ajustado Inflación</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Modo de Inversión: 1 Activo vs Distribuir en Varias Inversiones (Montos Distintos) -->
+        <section class="card" aria-label="Selección o distribución de activos">
+          <div class="mode-switcher" role="tablist" aria-label="Modo de simulación">
+            <button
+              type="button"
+              role="tab"
+              id="tab-mode-single"
+              class="mode-switch-btn is-active"
+              data-mode-switch="single"
+              aria-selected="true"
+            >
+              1 Instrumento
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-mode-custom"
+              class="mode-switch-btn"
+              data-mode-switch="custom"
+              aria-selected="false"
+            >
+              Distribuir en Varios
+              <span class="mode-count-badge" id="portfolio-count-badge">3</span>
+            </button>
+          </div>
+
+          <!-- A. Panel Modo 1 Instrumento -->
+          <div class="single-asset-panel" id="single-asset-panel">
+            <div class="selector-top" style="margin-top: 10px;">
+              <span class="field-label">Elegí por nivel de riesgo</span>
+              <button type="button" id="btn-quick-auto-mix" class="mix-cta-btn">
+                Armar Mix Automático
+              </button>
+            </div>
+
+            <div class="risk-tabs" id="risk-tabs-container" role="tablist" aria-label="Nivel de riesgo">
+              <button type="button" role="tab" id="tab-risk-bajo" class="risk-tab is-active" data-risk="bajo" aria-selected="true">
+                <span class="risk-tab-title"><span class="risk-dot bajo"></span>Bajo</span>
+                <span class="risk-tab-sub">Conservador</span>
+              </button>
+              <button type="button" role="tab" id="tab-risk-medio" class="risk-tab" data-risk="medio" aria-selected="false">
+                <span class="risk-tab-title"><span class="risk-dot medio"></span>Medio</span>
+                <span class="risk-tab-sub">Moderado</span>
+              </button>
+              <button type="button" role="tab" id="tab-risk-alto" class="risk-tab" data-risk="alto" aria-selected="false">
+                <span class="risk-tab-title"><span class="risk-dot alto"></span>Alto</span>
+                <span class="risk-tab-sub">Agresivo</span>
+              </button>
+            </div>
+
+            <div class="instruments-grid" id="instruments-grid"></div>
+          </div>
+
+          <!-- B. Panel Constructor Multi-Inversión con Montos Distintos -->
+          <div class="portfolio-builder" id="portfolio-builder-panel" hidden>
+            <!-- Plantillas rápidas 1-clic editables -->
+            <div class="portfolio-presets" id="portfolio-presets-bar">
+              <span class="portfolio-presets-label">Mix rápido:</span>
+            </div>
+
+            <!-- Barra inteligente de presupuesto asignado vs objetivo -->
+            <div class="budget-tracker is-balanced" id="budget-tracker">
+              <div class="budget-tracker-top">
+                <div>
+                  <span class="budget-label">Suma asignada: </span>
+                  <span class="budget-amounts num" id="budget-amounts-readout">
+                    $ 1.000.000 <span class="budget-amounts-total">/ $ 1.000.000</span>
+                  </span>
+                </div>
+                <span class="budget-status num" id="budget-status-text">100% asignado</span>
+              </div>
+
+              <div class="budget-bar-track" id="budget-bar-track"></div>
+
+              <div class="budget-actions" id="budget-actions-bar"></div>
+            </div>
+
+            <!-- Lista de inversiones con montos individuales distintos -->
+            <div class="alloc-list" id="alloc-list"></div>
+
+            <!-- Botón y selector compacto para sumar cualquier activo -->
+            <div class="add-asset-bar">
+              <button
+                type="button"
+                class="add-asset-btn"
+                id="btn-toggle-asset-picker"
+                aria-expanded="false"
+                aria-controls="add-asset-picker"
+              >
+                + Sumar otra inversión a la cartera
+              </button>
+            </div>
+
+            <div class="add-asset-picker" id="add-asset-picker" hidden>
+              <div class="picker-header">
+                <div class="picker-filter-tabs" id="picker-filter-tabs">
+                  <button type="button" class="picker-filter-btn is-active" data-picker-risk="all">Todos</button>
+                  <button type="button" class="picker-filter-btn" data-picker-risk="bajo">Bajo</button>
+                  <button type="button" class="picker-filter-btn" data-picker-risk="medio">Medio</button>
+                  <button type="button" class="picker-filter-btn" data-picker-risk="alto">Alto</button>
+                </div>
+              </div>
+              <div class="picker-chips" id="picker-chips-container"></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- COLUMNA DERECHA: Compra Hoy + Radiografía Cartera + Proyecciones 3x3 + Gráfico + Supuestos -->
+      <div class="stack">
+        <!-- 3. Tarjeta de Compra Hoy -->
+        <section class="card" aria-labelledby="active-asset-title">
+          <div class="purchase-header">
+            <div class="asset-badge-row">
+              <h2 class="asset-active-title" id="active-asset-title">Lecap Corta (S31E7)</h2>
+              <span class="risk-pill bajo" id="active-risk-pill">Riesgo Bajo</span>
+            </div>
+
+            <label class="broker-toggle" for="chk-broker-fee">
+              <input type="checkbox" id="chk-broker-fee" />
+              <span>Restar comisión bróker (~0,5% + IVA)</span>
+            </label>
+          </div>
+
+          <div class="purchase-grid" id="purchase-today-grid"></div>
+
+          <div class="alert-banner" id="cedear-min-alert" hidden>
+            <span id="cedear-min-alert-text"></span>
+            <button type="button" id="btn-adjust-min-cedear" class="alert-action-btn">Subir al mínimo (1 unidad)</button>
+          </div>
+
+          <!-- Radiografía de Cartera Combinada y Atribución por Activo (visible en modo Varios Activos) -->
+          <div class="portfolio-xray" id="portfolio-xray" hidden style="margin-top: 12px;">
+            <div class="xray-header">
+              <h3 class="xray-title">Radiografía y desglose por inversión</h3>
+              <span class="xray-risk-score num" id="xray-risk-score"></span>
+            </div>
+
+            <div class="fx-split-wrap">
+              <div class="fx-split-labels num">
+                <span class="fx-label-ars" id="fx-label-ars">Tasa ARS 50%</span>
+                <span class="fx-label-usd" id="fx-label-usd">Dolarizado / Cobertura 50%</span>
+              </div>
+              <div class="fx-split-bar">
+                <div class="fx-seg-ars" id="fx-bar-ars" style="width: 50%"></div>
+                <div class="fx-seg-usd" id="fx-bar-usd" style="width: 50%"></div>
+              </div>
+            </div>
+
+            <div class="sweep-row" id="sweep-remainder-row">
+              <label class="sweep-toggle" for="chk-sweep-fci">
+                <input type="checkbox" id="chk-sweep-fci" />
+                <span>Remunerar pesos sobrantes de CEDEARs/Acciones en FCI Money Market</span>
+              </label>
+              <span class="sweep-amount-tag num" id="sweep-amount-tag">$ 0</span>
+            </div>
+
+            <div class="attribution-head">
+              <span>Inversión hoy → Compra exacta</span>
+              <span>Proyección a 1 año (Esperado)</span>
+            </div>
+            <div class="attribution-list" id="attribution-list"></div>
+          </div>
+        </section>
+
+        <!-- 4. Proyección en 3 Plazos y 3 Escenarios + Gráfico -->
+        <section class="card" aria-labelledby="heading-proyeccion">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title" id="heading-proyeccion">Proyección estimada por plazo y escenario</h2>
+              <span id="projection-view-caption" style="font-size: 0.74rem; color: var(--text-muted);">
+                Expresado en Pesos nominales (ARS)
+              </span>
+            </div>
+
+            <div class="segmented-sm" role="group" aria-label="Tipo de gráfico">
+              <button type="button" id="btn-chart-line" class="seg-btn is-active" data-chart="line">Líneas</button>
+              <button type="button" id="btn-chart-bar" class="seg-btn" data-chart="bar">Barras</button>
+            </div>
+          </div>
+
+          <div class="horizon-cards" id="horizon-cards-container"></div>
+
+          <div class="table-wrap">
+            <table class="scenarios-table" aria-label="Tabla comparativa de escenarios">
+              <thead>
+                <tr>
+                  <th>Plazo</th>
+                  <th>Conservador</th>
+                  <th>Esperado (Base)</th>
+                  <th>Optimista</th>
+                </tr>
+              </thead>
+              <tbody id="scenarios-table-body"></tbody>
+            </table>
+          </div>
+
+          <div class="chart-box">
+            <div class="chart-canvas-wrap">
+              <canvas id="projection-chart" aria-label="Gráfico de evolución proyectada de la inversión"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Acordeón "Ajustar supuestos del cálculo" -->
+        <details class="assumptions-details" id="accordion-assumptions">
+          <summary class="assumptions-summary">
+            <span>Ajustar supuestos del cálculo (TNA, TIR, Inflación, Dólar MEP/CCL)</span>
+            <svg class="assumptions-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </summary>
+
+          <div class="assumptions-body">
+            <div class="assumptions-grid">
+              <div class="num-field">
+                <label for="sup-dolar-mep">Dólar MEP hoy ($ ARS)</label>
+                <input type="number" id="sup-dolar-mep" step="0.5" min="100" />
+                <span class="num-field-hint">Base para ONs, Bonos y vista MEP</span>
+              </div>
+
+              <div class="num-field">
+                <label for="sup-dolar-ccl">Dólar CCL hoy ($ ARS)</label>
+                <input type="number" id="sup-dolar-ccl" step="0.5" min="100" />
+                <span class="num-field-hint">Base de conversión en CEDEARs</span>
+              </div>
+
+              <div class="num-field">
+                <label for="sup-inflacion-mensual">Inflación mensual est. (%)</label>
+                <input type="number" id="sup-inflacion-mensual" step="0.1" min="0" max="40" />
+                <span class="num-field-hint num" id="hint-inflacion-anual">≈ 31,4% anual acumulada</span>
+              </div>
+
+              <div class="num-field">
+                <label for="sup-var-ccl">Suba proyectada CCL 12m (%)</label>
+                <input type="number" id="sup-var-ccl" step="0.5" min="-30" max="300" />
+                <span class="num-field-hint num" id="hint-ccl-12m">CCL a 1 año: $ 2.136</span>
+              </div>
+
+              <div class="num-field">
+                <label for="sup-var-mep">Suba proyectada MEP 12m (%)</label>
+                <input type="number" id="sup-var-mep" step="0.5" min="-30" max="300" />
+                <span class="num-field-hint num" id="hint-mep-12m">MEP a 1 año: $ 2.011</span>
+              </div>
+
+              <div class="num-field" id="dynamic-rate-field">
+                <label for="sup-asset-rate" id="label-asset-rate">Tasa del activo (%)</label>
+                <input type="number" id="sup-asset-rate" step="0.1" />
+                <span class="num-field-hint" id="hint-asset-rate">Editable en vivo</span>
+              </div>
+            </div>
+
+            <div class="assumptions-footer">
+              <span style="font-size: 0.73rem; color: var(--text-muted);" id="fuente-detalle-footer">
+                Cotizaciones públicas vía DolarAPI, Data912 (BYMA) y CriptoYa.
+              </span>
+              <button type="button" id="btn-reset-assumptions" class="reset-btn">
+                Restaurar supuestos de mercado
+              </button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </main>
+
+    <footer class="disclaimer">
+      Simulación orientativa con fines informativos y educativos. Rendimientos pasados o estimados no garantizan resultados futuros.
+    </footer>
+  </div>
+</body>
+</html>

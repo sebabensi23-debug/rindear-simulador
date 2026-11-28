@@ -1,0 +1,13 @@
+{
+  "name": "simulador-inversiones-ar",
+  "version": "1.0.0",
+  "description": "Simulador minimalista y mobile-first de inversiones en Argentina con cotizaciones en vivo (MEP, CCL, BYMA, Cripto)",
+  "type": "module",
+  "scripts": {
+    "dev": "npx -y serve . -l 3000",
+    "test": "node tests/calculator.test.js"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.8"
+  }
+}
